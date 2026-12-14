@@ -84,6 +84,7 @@ Las vistas (overlay, editor, pin) y el renderizado de anotaciones están en `scr
 cargo run -- --test-capture <carpeta>          # captura todas las pantallas a PNG
 cargo run -- --test-ocr <imagen.png>           # OCR de una imagen
 cargo run -- --open <imagen.png>               # abre el editor con una imagen
-cargo run -- --snapshot editor|overlay|pin <entrada.png> <salida.png>   # dibuja la vista a PNG
+cargo run -- --snapshot editor|editor-help|overlay|pin <entrada.png> <salida.png>   # dibuja la vista a PNG
+SNAPSHOT_TEXT="Hola" cargo run -- --snapshot editor <entrada.png> <salida.png>   # editor con un texto anotado
 RUST_LOG=debug cargo run                       # registros detallados
 ```

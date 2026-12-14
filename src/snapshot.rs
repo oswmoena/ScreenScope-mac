@@ -23,6 +23,14 @@ pub fn run(kind: &str, input: &str, output: &str) -> Result<()> {
     let (size, mut view): (egui::Vec2, View) = match kind {
         "editor" | "editor-help" => {
             let mut editor = Editor::new(capture.clone());
+            if let Ok(path) = std::env::var("SNAPSHOT_TEXT") {
+                editor.add_annotation(screenscope_core::annotate::Annotation::Text {
+                    pos: [60.0, 180.0],
+                    text: path,
+                    color: screenscope_core::annotate::Color::RED,
+                    size: 72.0,
+                });
+            }
             let size = editor.preferred_size().max(egui::vec2(720.0, 360.0));
             (size, Box::new(move |ui| {
                 let _ = editor.ui(ui);
