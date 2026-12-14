@@ -101,7 +101,12 @@ fn capture_display(display: &SCDisplay) -> Result<DisplayCapture> {
         config.setShowsCursor(false);
         config.setCaptureResolution(SCCaptureResolutionType::Best);
     }
+    let capture = screenshot(&filter, &config, scale)?;
+    Ok(DisplayCapture { frame, capture })
+}
 
+/// Toma la captura con un filtro y configuración ya preparados.
+fn screenshot(filter: &SCContentFilter, config: &SCStreamConfiguration, scale: f64) -> Result<Capture> {
     let (tx, rx) = mpsc::channel();
     let block = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
         let result = if image.is_null() {
@@ -114,8 +119,8 @@ fn capture_display(display: &SCDisplay) -> Result<DisplayCapture> {
     });
     unsafe {
         SCScreenshotManager::captureImageWithFilter_configuration_completionHandler(
-            &filter,
-            &config,
+            filter,
+            config,
             Some(&block),
         )
     };
@@ -124,12 +129,109 @@ fn capture_display(display: &SCDisplay) -> Result<DisplayCapture> {
         .recv_timeout(TIMEOUT)
         .context("ScreenCaptureKit no respondió al capturar")?
         .map_err(|msg| anyhow!("falló la captura: {msg}"))?;
-    let capture = Capture::from_rgba(w, h, rgba, scale)?;
-    Ok(DisplayCapture { frame, capture })
+    Ok(Capture::from_rgba(w, h, rgba, scale)?)
 }
 
 fn error_message(error: *mut NSError) -> String {
     unsafe { Retained::retain(error) }
         .map(|e| e.localizedDescription().to_string())
         .unwrap_or_else(|| "error desconocido".into())
+}
+
+/// Una ventana visible, para el modo ventana del overlay.
+#[derive(Debug, Clone)]
+pub struct WindowInfo {
+    pub id: u32,
+    /// Posición en puntos, en coordenadas globales (origen arriba a la izquierda).
+    pub frame: CGRect,
+    pub app: String,
+    pub title: String,
+}
+
+impl WindowInfo {
+    pub fn label(&self) -> String {
+        let title: String = self.title.chars().take(40).collect();
+        match (self.app.is_empty(), title.is_empty()) {
+            (false, false) => format!("{} — {title}", self.app),
+            (false, true) => self.app.clone(),
+            (true, false) => title,
+            (true, true) => "Ventana".into(),
+        }
+    }
+}
+
+/// Ventanas normales visibles, de la más cercana a la más lejana.
+/// Excluye las de ScreenScope, las del sistema (barra de menú, Dock) y las diminutas.
+pub fn list_windows() -> Vec<WindowInfo> {
+    use objc2::runtime::AnyObject;
+    use objc2_core_graphics::{CGWindowListCopyWindowInfo, CGWindowListOption};
+    use objc2_foundation::{NSDictionary, NSNumber, NSString, ns_string};
+
+    let options = CGWindowListOption::OptionOnScreenOnly | CGWindowListOption::ExcludeDesktopElements;
+    let Some(list) = CGWindowListCopyWindowInfo(options, 0) else { return Vec::new() };
+    // CFArray y NSArray son intercambiables ("toll-free bridging").
+    let list: &NSArray<NSDictionary<NSString, AnyObject>> =
+        unsafe { &*(&*list as *const _ as *const NSArray<NSDictionary<NSString, AnyObject>>) };
+
+    let number = |d: &NSDictionary<NSString, AnyObject>, key: &NSString| -> Option<f64> {
+        d.objectForKey(key)?.downcast_ref::<NSNumber>().map(|n| n.doubleValue())
+    };
+    let string = |d: &NSDictionary<NSString, AnyObject>, key: &NSString| -> String {
+        d.objectForKey(key)
+            .and_then(|o| o.downcast_ref::<NSString>().map(|s| s.to_string()))
+            .unwrap_or_default()
+    };
+    let own_pid = std::process::id() as f64;
+
+    list.iter()
+        .filter_map(|d| {
+            let layer = number(&d, ns_string!("kCGWindowLayer"))?;
+            let alpha = number(&d, ns_string!("kCGWindowAlpha")).unwrap_or(1.0);
+            let pid = number(&d, ns_string!("kCGWindowOwnerPID")).unwrap_or(0.0);
+            if layer != 0.0 || alpha <= 0.0 || pid == own_pid {
+                return None;
+            }
+            let bounds = d.objectForKey(ns_string!("kCGWindowBounds"))?;
+            let bounds = bounds.downcast_ref::<NSDictionary>()?;
+            // Las claves del diccionario de bounds son NSString; los valores, NSNumber.
+            let bounds: &NSDictionary<NSString, AnyObject> = unsafe { &*(bounds as *const _ as *const _) };
+            let (x, y) = (number(bounds, ns_string!("X"))?, number(bounds, ns_string!("Y"))?);
+            let (w, h) = (number(bounds, ns_string!("Width"))?, number(bounds, ns_string!("Height"))?);
+            if w < 40.0 || h < 40.0 {
+                return None;
+            }
+            Some(WindowInfo {
+                id: number(&d, ns_string!("kCGWindowNumber"))? as u32,
+                frame: CGRect::new(objc2_core_foundation::CGPoint::new(x, y), objc2_core_foundation::CGSize::new(w, h)),
+                app: string(&d, ns_string!("kCGWindowOwnerName")),
+                title: string(&d, ns_string!("kCGWindowName")),
+            })
+        })
+        .collect()
+}
+
+/// Captura una sola ventana (aunque otra la tape), con sus esquinas transparentes.
+/// Bloquea el hilo actual.
+pub fn capture_window(id: u32) -> Result<Capture> {
+    let content = shareable_content()?;
+    let windows = unsafe { content.windows() };
+    let window = windows
+        .iter()
+        .find(|w| unsafe { w.windowID() } == id)
+        .context("la ventana ya no existe")?;
+
+    let filter = unsafe {
+        SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window)
+    };
+    let scale = unsafe { filter.pointPixelScale() } as f64;
+    let rect = unsafe { filter.contentRect() };
+    let config = unsafe { SCStreamConfiguration::new() };
+    unsafe {
+        config.setWidth((rect.size.width * scale).round() as usize);
+        config.setHeight((rect.size.height * scale).round() as usize);
+        config.setShowsCursor(false);
+        config.setIgnoreShadowsSingleWindow(true);
+        config.setCaptureResolution(SCCaptureResolutionType::Best);
+    }
+    screenshot(&filter, &config, scale)
 }

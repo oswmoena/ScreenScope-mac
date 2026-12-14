@@ -1,0 +1,91 @@
+# Compila ScreenScope (Apple Silicon + Intel) y publica un release con el .dmg.
+#
+# - Al subir un tag `vX.Y.Z`: crea el release en GitHub con el .dmg adjunto.
+#   El tag debe coincidir con `version` de Cargo.toml.
+# - Manualmente (pestaña Actions → Release → Run workflow): solo compila y deja
+#   el .dmg como artefacto descargable, sin publicar nada.
+#
+# Requiere el secreto CORE_DEPLOY_KEY: llave SSH de solo lectura para el repo
+# privado screenscope-core (ver README → "Releases automáticas").
+
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - name: Descargar ScreenScope-mac
+        uses: actions/checkout@v4
+        with:
+          path: ScreenScope-mac
+
+      # Se clona al lado, porque Cargo.toml usa `path = "../screenscope-core"`.
+      - name: Descargar screenscope-core
+        uses: actions/checkout@v4
+        with:
+          repository: oswmoena/screenscope-core
+          path: screenscope-core
+          ssh-key: ${{ secrets.CORE_DEPLOY_KEY }}
+
+      - name: Comprobar que el tag coincide con la versión
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: ScreenScope-mac
+        run: |
+          version="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
+          if [[ "${GITHUB_REF_NAME}" != "v${version}" ]]; then
+            echo "::error::El tag ${GITHUB_REF_NAME} no coincide con la versión de Cargo.toml (${version})"
+            exit 1
+          fi
+
+      - name: Instalar Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Caché de compilación
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            ScreenScope-mac
+            screenscope-core
+
+      - name: Tests del núcleo
+        working-directory: screenscope-core
+        run: cargo test --locked
+
+      - name: Compilar .app y .dmg (universal)
+        working-directory: ScreenScope-mac
+        env:
+          UNIVERSAL: "1"
+        run: scripts/bundle.sh --dmg
+
+      - name: Guardar .dmg como artefacto
+        uses: actions/upload-artifact@v4
+        with:
+          name: ScreenScope-macos
+          path: ScreenScope-mac/target/*.dmg
+          retention-days: 14
+
+      - name: Publicar release
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: ScreenScope-mac
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" target/*.dmg \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "ScreenScope ${GITHUB_REF_NAME}" \
+            --generate-notes

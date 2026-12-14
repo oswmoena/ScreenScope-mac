@@ -11,6 +11,7 @@ pub struct MenuIds {
     pub capture_area: MenuId,
     pub capture_full: MenuId,
     pub capture_text: MenuId,
+    pub capture_window: MenuId,
     pub open_folder: MenuId,
     pub launch_at_login: CheckMenuItem,
     pub quit: MenuId,
@@ -20,6 +21,7 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
     let area = MenuItem::new("Capturar área            ⌘⇧2", true, None);
     let full = MenuItem::new("Capturar pantalla        ⌘⇧1", true, None);
     let text = MenuItem::new("Capturar texto (OCR)   ⌥⌘⇧2", true, None);
+    let window = MenuItem::new("Capturar ventana        ⌘⇧2 y Espacio", true, None);
     let folder = MenuItem::new("Abrir carpeta de capturas", true, None);
     let login = CheckMenuItem::new(
         "Abrir al iniciar sesión",
@@ -30,6 +32,7 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
     let quit = MenuItem::new("Salir de ScreenScope", true, None);
     let menu = Menu::with_items(&[
         &area,
+        &window,
         &full,
         &text,
         &PredefinedMenuItem::separator(),
@@ -50,6 +53,7 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
         capture_area: area.id().clone(),
         capture_full: full.id().clone(),
         capture_text: text.id().clone(),
+        capture_window: window.id().clone(),
         open_folder: folder.id().clone(),
         launch_at_login: login,
         quit: quit.id().clone(),

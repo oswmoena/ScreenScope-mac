@@ -36,8 +36,20 @@ pub fn run(kind: &str, input: &str, output: &str) -> Result<()> {
                 let _ = editor.ui(ui);
             }))
         }
-        "overlay" => {
-            let mut overlay = SelectionOverlay::new(capture.clone());
+        "overlay" | "overlay-window" => {
+            let mut overlay = SelectionOverlay::new(capture.clone()).with_windows(vec![
+                screenscope_core::ui::overlay::WindowHint {
+                    id: 1,
+                    rect: egui::Rect::from_min_size(egui::pos2(60.0, 40.0), egui::vec2(160.0, 110.0)),
+                    label: "Safari — Apple".into(),
+                },
+                screenscope_core::ui::overlay::WindowHint {
+                    id: 2,
+                    rect: egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(280.0, 160.0)),
+                    label: "Terminal".into(),
+                },
+            ]);
+            overlay.set_window_mode(kind == "overlay-window");
             let size = screenscope_core::ui::natural_size(&capture);
             (size, Box::new(move |ui| {
                 let _ = overlay.ui(ui);
@@ -50,7 +62,7 @@ pub fn run(kind: &str, input: &str, output: &str) -> Result<()> {
                 let _ = pin.ui(ui);
             }))
         }
-        other => bail!("vista desconocida: {other} (usa editor, editor-help, overlay o pin)"),
+        other => bail!("vista desconocida: {other} (usa editor, editor-help, overlay, overlay-window o pin)"),
     };
 
     let (w, h) = ((size.x * PPP).round() as u32, (size.y * PPP).round() as u32);

@@ -7,11 +7,13 @@ Capturas de pantalla rápidas desde la barra de menú, escritas en Rust. Sin nub
 | Atajo | Acción |
 |---|---|
 | **⌘⇧2** | Capturar un área → se copia al portapapeles y se abre el editor |
+| **⌘⇧2** y **Espacio** | Capturar una ventana (también desde el menú) |
 | **⌘⇧1** | Capturar la pantalla donde está el mouse → portapapeles + editor |
 | **⌥⌘⇧2** | Capturar el texto de un área (OCR) → se copia como texto |
 
 **Al seleccionar un área**
 - Arrastra para elegir el área; un clic sin arrastrar captura la pantalla completa.
+- **Espacio** cambia al modo ventana: se resalta la ventana bajo el cursor y un clic la captura sola (aunque otra la tape), con sus esquinas redondeadas transparentes. Espacio de nuevo vuelve al modo área.
 - La lupa muestra el píxel bajo el cursor con su color `#RRGGBB` y sus coordenadas. **C** copia el color.
 - **Esc** cancela.
 
@@ -22,7 +24,7 @@ Capturas de pantalla rápidas desde la barra de menú, escritas en Rust. Sin nub
 - **Texto (OCR)**: copia el texto de la imagen (Vision de Apple, sin conexión)
 - **Fijar**: deja la imagen flotando sobre todas las ventanas. Se arrastra para moverla; doble clic o Esc la cierra; clic derecho abre el menú.
 
-**Menú de la barra**: las tres capturas, "Abrir carpeta de capturas" (`~/Pictures/ScreenScope`), "Abrir al iniciar sesión" y "Salir".
+**Menú de la barra**: las cuatro capturas (área, ventana, pantalla, texto), "Abrir carpeta de capturas" (`~/Pictures/ScreenScope`), "Abrir al iniciar sesión" y "Salir".
 
 ## Requisitos
 
@@ -56,6 +58,28 @@ La primera captura pide el permiso en *Ajustes del Sistema → Privacidad y segu
   2. Nombre: `ScreenScope Dev`; tipo de identidad: raíz autofirmada; tipo de certificado: **Firma de código**.
   3. `SIGN_IDENTITY="ScreenScope Dev" scripts/bundle.sh`
 
+## Releases automáticas (GitHub Actions)
+
+`.github/workflows/release.yml` compila la app universal (Apple Silicon + Intel) en un runner de macOS:
+
+- **Publicar una versión:** sube `version` en `Cargo.toml`, haz commit y crea el tag:
+  ```sh
+  git tag v0.2.0 && git push origin main v0.2.0
+  ```
+  El workflow comprueba que el tag coincida con la versión, compila y crea el release con el `.dmg` adjunto y notas generadas a partir de los commits.
+- **Solo probar la compilación:** *Actions → Release → Run workflow*. El `.dmg` queda como artefacto durante 14 días, sin publicar nada.
+
+**Configuración (una sola vez).** `screenscope-core` es privado, así que el workflow lo descarga con una *deploy key* de solo lectura guardada en el secreto `CORE_DEPLOY_KEY`:
+
+```sh
+ssh-keygen -t ed25519 -N "" -C "ScreenScope-mac Actions" -f /tmp/core_key
+gh repo deploy-key add /tmp/core_key.pub --repo oswmoena/screenscope-core --title "ScreenScope-mac Actions (solo lectura)"
+gh secret set CORE_DEPLOY_KEY --repo oswmoena/ScreenScope-mac < /tmp/core_key
+rm /tmp/core_key /tmp/core_key.pub
+```
+
+**Costo:** en repos privados, los minutos de macOS cuentan ×10 sobre la cuota gratuita (2000 min/mes en el plan Free). Cada compilación tarda unos 10 minutos, unos 100 minutos de cuota, así que alcanza para unas 15-20 compilaciones al mes. En repos públicos es gratis.
+
 ## Distribución
 
 Sin firmar ni notarizar, Gatekeeper bloquea la app la primera vez que otra persona la abre. Se permite en *Ajustes → Privacidad y seguridad → Abrir igualmente*. Para evitarlo hace falta la cuenta de Apple Developer (USD 99 al año), un certificado *Developer ID* y `xcrun notarytool`.
@@ -82,9 +106,10 @@ Las vistas (overlay, editor, pin) y el renderizado de anotaciones están en `scr
 
 ```sh
 cargo run -- --test-capture <carpeta>          # captura todas las pantallas a PNG
+cargo run -- --test-windows                     # lista las ventanas visibles (adelante → atrás)
 cargo run -- --test-ocr <imagen.png>           # OCR de una imagen
 cargo run -- --open <imagen.png>               # abre el editor con una imagen
-cargo run -- --snapshot editor|editor-help|overlay|pin <entrada.png> <salida.png>   # dibuja la vista a PNG
+cargo run -- --snapshot editor|editor-help|overlay|overlay-window|pin <entrada.png> <salida.png>   # dibuja la vista a PNG
 SNAPSHOT_TEXT="Hola" cargo run -- --snapshot editor <entrada.png> <salida.png>   # editor con un texto anotado
 RUST_LOG=debug cargo run                       # registros detallados
 ```

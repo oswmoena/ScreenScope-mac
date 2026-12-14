@@ -86,7 +86,14 @@ if [[ "${1:-}" == "--dmg" ]]; then
   rm -rf "${STAGE}" "${DMG}" && mkdir -p "${STAGE}"
   cp -R "${APP}" "${STAGE}/"
   ln -s /Applications "${STAGE}/Applications"
-  hdiutil create -volname "${APP_NAME}" -srcfolder "${STAGE}" -ov -format UDZO "${DMG}" >/dev/null
+  # hdiutil a veces falla con "Resource busy" (sobre todo en CI): reintentar.
+  for attempt in 1 2 3; do
+    if hdiutil create -volname "${APP_NAME}" -srcfolder "${STAGE}" -ov -format UDZO "${DMG}" >/dev/null; then
+      break
+    fi
+    [[ $attempt == 3 ]] && { echo "hdiutil falló 3 veces" >&2; exit 1; }
+    sleep 5
+  done
   rm -rf "${STAGE}"
   echo "    ${DMG}"
 fi

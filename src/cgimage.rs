@@ -41,6 +41,9 @@ pub fn to_rgba(image: &CGImage) -> Result<(u32, u32, Vec<u8>)> {
     CGContext::draw_image(Some(&ctx), rect, Some(image));
     // El contexto escribe en `buffer`; hay que soltarlo antes de devolverlo.
     drop(ctx);
+    // CoreGraphics entrega alfa premultiplicado; el resto de la app usa RGBA "recto"
+    // (importa en las esquinas transparentes de las capturas de ventanas).
+    screenscope_core::annotate::unpremultiply(&mut buffer);
     Ok((width as u32, height as u32, buffer))
 }
 
@@ -48,6 +51,7 @@ pub fn to_rgba(image: &CGImage) -> Result<(u32, u32, Vec<u8>)> {
 pub fn from_rgba(image: &RgbaImage) -> Result<CFRetained<CGImage>> {
     let (w, h) = (image.width() as usize, image.height() as usize);
     let mut buffer = image.as_raw().clone();
+    screenscope_core::annotate::premultiply(&mut buffer);
     let color_space = srgb()?;
     let ctx = unsafe {
         CGBitmapContextCreate(

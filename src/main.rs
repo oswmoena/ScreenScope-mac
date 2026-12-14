@@ -4,6 +4,8 @@
 //! - ⌘⇧2  Capturar área → editor
 //! - ⌘⇧1  Capturar pantalla completa → editor
 //! - ⌥⌘⇧2 Capturar texto de un área (OCR) → portapapeles
+//!
+//! En la selección, Espacio cambia a "modo ventana" (clic en una ventana para capturarla).
 
 mod capture;
 mod cgimage;
@@ -25,7 +27,7 @@ use global_hotkey::{
 };
 use image::RgbaImage;
 use screenscope_core::ui::editor::{Editor, EditorOutput};
-use screenscope_core::ui::overlay::{OverlayOutput, SelectionOverlay};
+use screenscope_core::ui::overlay::{OverlayOutput, SelectionOverlay, WindowHint};
 use screenscope_core::ui::pin::{PinOutput, PinView};
 use screenscope_core::{Capture, export};
 use tray_icon::{TrayIcon, menu::MenuEvent};
@@ -50,13 +52,19 @@ enum Mode {
     Text,
     /// Pantalla completa (la del mouse), sin overlay.
     FullScreen,
+    /// Elegir una ventana (overlay en modo ventana) y abrir el editor.
+    Window,
 }
+
+/// Resultado de capturar todas las pantallas, con las ventanas visibles.
+type Captured = Result<(Vec<DisplayCapture>, Vec<capture::WindowInfo>)>;
 
 /// Eventos que llegan desde otros hilos al bucle principal.
 enum AppEvent {
     HotKey(GlobalHotKeyEvent),
     Menu(MenuEvent),
-    Captured(Mode, Result<Vec<DisplayCapture>>),
+    Captured(Mode, Captured),
+    WindowCaptured(Mode, Result<Capture>),
 }
 
 enum Content {
@@ -110,14 +118,16 @@ impl App {
         self.capturing = true;
         let proxy = self.proxy.clone();
         std::thread::spawn(move || {
-            let result = capture::capture_all_displays();
+            // La lista de ventanas se toma junto con la captura, para que coincidan.
+            let windows = capture::list_windows();
+            let result = capture::capture_all_displays().map(|d| (d, windows));
             let _ = proxy.send_event(AppEvent::Captured(mode, result));
         });
     }
 
-    fn on_captured(&mut self, el: &ActiveEventLoop, mode: Mode, result: Result<Vec<DisplayCapture>>) {
+    fn on_captured(&mut self, el: &ActiveEventLoop, mode: Mode, result: Captured) {
         self.capturing = false;
-        let displays = match result {
+        let (displays, windows) = match result {
             Ok(d) => d,
             Err(err) => {
                 log::error!("no se pudo capturar: {err:#}");
@@ -136,11 +146,13 @@ impl App {
             return;
         }
 
-        self.overlay_mode = mode;
+        // Lo que se elija en modo ventana se trata igual que un área.
+        self.overlay_mode = if mode == Mode::Window { Mode::Area } else { mode };
         macos::activate_app();
         for display in displays {
             let under_mouse = display.contains(mouse);
             let frame = display.frame;
+            let hints = window_hints(&windows, frame);
             let attrs = Window::default_attributes()
                 .with_title("ScreenScope")
                 .with_decorations(false)
@@ -149,7 +161,8 @@ impl App {
                 .with_has_shadow(false)
                 .with_position(LogicalPosition::new(frame.origin.x, frame.origin.y))
                 .with_inner_size(LogicalSize::new(frame.size.width, frame.size.height));
-            let overlay = SelectionOverlay::new(Arc::new(display.capture));
+            let mut overlay = SelectionOverlay::new(Arc::new(display.capture)).with_windows(hints);
+            overlay.set_window_mode(mode == Mode::Window);
             if let Some(id) = self.open_window(el, attrs, Content::Overlay(overlay)) {
                 let window = &self.windows[&id].gui.window;
                 macos::make_overlay(window, frame);
@@ -175,7 +188,7 @@ impl App {
                 }
                 Err(err) => log::error!("falló el OCR: {err:#}"),
             },
-            Mode::Area | Mode::FullScreen => {
+            Mode::Area | Mode::FullScreen | Mode::Window => {
                 // Copiar de inmediato: lo más común es pegar la captura directamente.
                 match export::copy_to_clipboard(&capture) {
                     Ok(()) => macos::play_sound("Pop"),
@@ -295,6 +308,24 @@ impl App {
             | Some(Action::Editor(EditorOutput::None))
             | Some(Action::Pin(PinOutput::None)) => {}
             Some(Action::Overlay(OverlayOutput::Cancel)) => self.close_overlays(),
+            Some(Action::Overlay(OverlayOutput::SetWindowMode(on))) => {
+                // Todas las pantallas cambian de modo a la vez.
+                for slot in self.windows.values_mut() {
+                    if let Content::Overlay(o) = &mut slot.content {
+                        o.set_window_mode(on);
+                        slot.gui.window.request_redraw();
+                    }
+                }
+            }
+            Some(Action::Overlay(OverlayOutput::Window(window_id))) => {
+                let mode = self.overlay_mode;
+                self.close_overlays();
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    let result = capture::capture_window(window_id as u32);
+                    let _ = proxy.send_event(AppEvent::WindowCaptured(mode, result));
+                });
+            }
             Some(Action::Overlay(OverlayOutput::Selected(area))) => {
                 let Some(Slot { content: Content::Overlay(o), .. }) = self.windows.get(&id) else { return };
                 let cropped = o.capture().crop(area);
@@ -429,6 +460,8 @@ impl ApplicationHandler<AppEvent> for App {
                     self.start_capture(Mode::FullScreen);
                 } else if ev.id == ids.capture_text {
                     self.start_capture(Mode::Text);
+                } else if ev.id == ids.capture_window {
+                    self.start_capture(Mode::Window);
                 } else if ev.id == ids.open_folder {
                     let dir = save_dir();
                     let _ = std::fs::create_dir_all(&dir);
@@ -448,6 +481,10 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Captured(mode, result) => self.on_captured(el, mode, result),
+            AppEvent::WindowCaptured(mode, result) => match result {
+                Ok(capture) => self.finish_selection(el, mode, Arc::new(capture)),
+                Err(err) => log::error!("no se pudo capturar la ventana: {err:#}"),
+            },
         }
     }
 
@@ -470,6 +507,30 @@ impl ApplicationHandler<AppEvent> for App {
             None => ControlFlow::Wait,
         });
     }
+}
+
+/// Ventanas que se ven en una pantalla, con su posición relativa a ella (en puntos).
+fn window_hints(windows: &[capture::WindowInfo], display: objc2_core_foundation::CGRect) -> Vec<WindowHint> {
+    let (dx, dy) = (display.origin.x, display.origin.y);
+    let (dw, dh) = (display.size.width, display.size.height);
+    windows
+        .iter()
+        .filter(|w| {
+            let f = w.frame;
+            f.origin.x < dx + dw
+                && f.origin.x + f.size.width > dx
+                && f.origin.y < dy + dh
+                && f.origin.y + f.size.height > dy
+        })
+        .map(|w| WindowHint {
+            id: w.id as u64,
+            rect: egui::Rect::from_min_size(
+                egui::pos2((w.frame.origin.x - dx) as f32, (w.frame.origin.y - dy) as f32),
+                egui::vec2(w.frame.size.width as f32, w.frame.size.height as f32),
+            ),
+            label: w.label(),
+        })
+        .collect()
 }
 
 fn save_dir() -> PathBuf {
@@ -509,6 +570,14 @@ fn main() -> Result<()> {
     if let Some(i) = args.iter().position(|a| a == "--snapshot") {
         let get = |k: usize| args.get(i + k).map(String::as_str).context("uso: --snapshot editor|overlay|pin <entrada.png> <salida.png>");
         return snapshot::run(get(1)?, get(2)?, get(3)?);
+    }
+    // Diagnóstico: lista las ventanas visibles (de adelante hacia atrás).
+    if std::env::args().any(|a| a == "--test-windows") {
+        for w in capture::list_windows() {
+            let f = w.frame;
+            println!("{:>6}  {:>5.0},{:<5.0} {:>5.0}×{:<5.0}  {}", w.id, f.origin.x, f.origin.y, f.size.width, f.size.height, w.label());
+        }
+        return Ok(());
     }
     // Diagnóstico: OCR sobre un PNG.
     if let Some(path) = std::env::args().skip_while(|a| a != "--test-ocr").nth(1) {
