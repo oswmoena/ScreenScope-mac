@@ -14,6 +14,7 @@ mod macos;
 mod ocr;
 mod snapshot;
 mod tray;
+mod updater;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -30,6 +31,7 @@ use screenscope_core::ui::about::{AboutOutput, AboutView};
 use screenscope_core::ui::editor::{Editor, EditorOutput};
 use screenscope_core::ui::overlay::{OverlayOutput, SelectionOverlay, WindowHint};
 use screenscope_core::ui::pin::{PinOutput, PinView};
+use screenscope_core::update::Manifest;
 use screenscope_core::{Capture, export};
 use tray_icon::{TrayIcon, menu::MenuEvent};
 use winit::{
@@ -66,6 +68,10 @@ enum AppEvent {
     Menu(MenuEvent),
     Captured(Mode, Captured),
     WindowCaptured(Mode, Result<Capture>),
+    /// Resultado de buscar actualizaciones (`manual`: lo pidió el usuario desde el menú).
+    UpdateChecked { manual: bool, result: Result<Option<Manifest>> },
+    /// La actualización se descargó y verificó: el script hará el reemplazo.
+    UpdateReady(Result<PathBuf>),
 }
 
 enum Content {
@@ -84,12 +90,16 @@ struct Hotkeys {
     area: HotKey,
     full: HotKey,
     text: HotKey,
+    /// Esc global: solo se registra mientras la selección está abierta.
+    escape: HotKey,
 }
 
 struct App {
     proxy: EventLoopProxy<AppEvent>,
     hotkeys: Hotkeys,
-    _hotkey_manager: GlobalHotKeyManager,
+    hotkey_manager: GlobalHotKeyManager,
+    /// `true` mientras Esc está registrado como atajo global.
+    escape_grabbed: bool,
     tray: Option<(TrayIcon, tray::MenuIds)>,
     gpu: Option<Gpu>,
     windows: HashMap<WindowId, Slot>,
@@ -98,6 +108,9 @@ struct App {
     capturing: bool,
     /// Imagen a abrir en el editor al iniciar (diagnóstico `--open`).
     open_on_start: Option<PathBuf>,
+    /// Versión nueva disponible (verificada), si la hay.
+    pending_update: Option<Manifest>,
+    installing_update: bool,
 }
 
 /// Lo que pidió la interfaz de una ventana en este cuadro.
@@ -171,8 +184,28 @@ impl App {
                 macos::make_overlay(window, frame);
                 if under_mouse {
                     window.focus_window();
+                    macos::make_key(window);
                 }
             }
+        }
+        // Esc cancela aunque el teclado siga en otra app.
+        self.grab_escape(true);
+    }
+
+    /// Registra (o libera) Esc como atajo global. Se usa solo mientras hay overlays,
+    /// para que Esc cancele la captura aunque macOS no le haya dado el foco a ScreenScope.
+    fn grab_escape(&mut self, on: bool) {
+        if on == self.escape_grabbed {
+            return;
+        }
+        let result = if on {
+            self.hotkey_manager.register(self.hotkeys.escape)
+        } else {
+            self.hotkey_manager.unregister(self.hotkeys.escape)
+        };
+        match result {
+            Ok(()) => self.escape_grabbed = on,
+            Err(err) => log::warn!("no se pudo {} Esc global: {err}", if on { "registrar" } else { "liberar" }),
         }
     }
 
@@ -220,6 +253,57 @@ impl App {
         if let Some(id) = self.open_window(el, attrs, Content::Editor(editor)) {
             macos::activate_app();
             self.windows[&id].gui.window.focus_window();
+        }
+    }
+
+    fn on_update_checked(&mut self, manual: bool, result: Result<Option<Manifest>>) {
+        let Some((_, ids)) = &mut self.tray else { return };
+        ids.check_updates.set_enabled(true);
+        match result {
+            Ok(Some(manifest)) => {
+                log::info!("nueva versión disponible: v{}", manifest.version);
+                ids.show_update(Some(&manifest.version));
+                ids.check_updates.set_text("Buscar actualizaciones…");
+                self.pending_update = Some(manifest);
+            }
+            Ok(None) => {
+                if manual {
+                    ids.check_updates.set_text(format!("ScreenScope está al día (v{})", updater::current_version()));
+                }
+            }
+            Err(err) => {
+                // Sin conexión o GitHub no responde: se reintenta en la próxima ronda.
+                log::warn!("no se pudo buscar actualizaciones: {err:#}");
+                if manual {
+                    ids.check_updates.set_text("No se pudo buscar actualizaciones (reintentar)");
+                }
+            }
+        }
+    }
+
+    fn install_update(&mut self) {
+        if self.installing_update {
+            return;
+        }
+        let Some(manifest) = self.pending_update.clone() else { return };
+        if let Some((_, ids)) = &self.tray {
+            ids.install_update.set_text(format!("Descargando v{}…", manifest.version));
+            ids.install_update.set_enabled(false);
+        }
+        self.installing_update = true;
+        let proxy = self.proxy.clone();
+        std::thread::spawn(move || {
+            let result = updater::prepare_install(&manifest);
+            let _ = proxy.send_event(AppEvent::UpdateReady(result));
+        });
+    }
+
+    fn update_failed(&mut self, err: &str) {
+        log::error!("no se pudo actualizar: {err}");
+        self.installing_update = false;
+        if let Some((_, ids)) = &self.tray {
+            ids.install_update.set_text("No se pudo actualizar — reintentar");
+            ids.install_update.set_enabled(true);
         }
     }
 
@@ -309,6 +393,7 @@ impl App {
         for id in ids {
             self.close_window(id);
         }
+        self.grab_escape(false);
     }
 
     fn redraw(&mut self, el: &ActiveEventLoop, id: WindowId) {
@@ -436,6 +521,20 @@ impl ApplicationHandler<AppEvent> for App {
                 log::info!("sin permiso de Grabación de pantalla: pidiéndolo");
                 capture::request_permission();
             }
+            // Buscar actualizaciones al abrir (con un pequeño margen) y cada 6 horas.
+            if updater::enabled() {
+                let proxy = self.proxy.clone();
+                std::thread::spawn(move || {
+                    std::thread::sleep(std::time::Duration::from_secs(5));
+                    loop {
+                        let result = updater::check();
+                        if proxy.send_event(AppEvent::UpdateChecked { manual: false, result }).is_err() {
+                            break;
+                        }
+                        std::thread::sleep(updater::CHECK_EVERY);
+                    }
+                });
+            }
             if let Some(path) = self.open_on_start.take() {
                 match image::open(&path) {
                     Ok(img) => {
@@ -472,6 +571,10 @@ impl ApplicationHandler<AppEvent> for App {
     fn user_event(&mut self, el: &ActiveEventLoop, event: AppEvent) {
         match event {
             AppEvent::HotKey(ev) if ev.state == HotKeyState::Pressed => {
+                if ev.id == self.hotkeys.escape.id() {
+                    self.close_overlays();
+                    return;
+                }
                 let mode = if ev.id == self.hotkeys.area.id() {
                     Mode::Area
                 } else if ev.id == self.hotkeys.full.id() {
@@ -488,6 +591,16 @@ impl ApplicationHandler<AppEvent> for App {
                 let Some((_, ids)) = &self.tray else { return };
                 if ev.id == ids.about {
                     self.open_about(el);
+                } else if ev.id == *ids.check_updates.id() {
+                    ids.check_updates.set_text("Buscando actualizaciones…");
+                    ids.check_updates.set_enabled(false);
+                    let proxy = self.proxy.clone();
+                    std::thread::spawn(move || {
+                        let result = updater::check();
+                        let _ = proxy.send_event(AppEvent::UpdateChecked { manual: true, result });
+                    });
+                } else if ev.id == *ids.install_update.id() {
+                    self.install_update();
                 } else if ev.id == ids.capture_area {
                     self.start_capture(Mode::Area);
                 } else if ev.id == ids.capture_full {
@@ -515,6 +628,15 @@ impl ApplicationHandler<AppEvent> for App {
                 }
             }
             AppEvent::Captured(mode, result) => self.on_captured(el, mode, result),
+            AppEvent::UpdateChecked { manual, result } => self.on_update_checked(manual, result),
+            AppEvent::UpdateReady(result) => match result {
+                Ok(script) => match updater::launch_installer(&script) {
+                    // El script espera a que ScreenScope se cierre, reemplaza la app y la abre.
+                    Ok(()) => el.exit(),
+                    Err(err) => self.update_failed(&format!("{err:#}")),
+                },
+                Err(err) => self.update_failed(&format!("{err:#}")),
+            },
             AppEvent::WindowCaptured(mode, result) => match result {
                 Ok(capture) => self.finish_selection(el, mode, Arc::new(capture)),
                 Err(err) => log::error!("no se pudo capturar la ventana: {err:#}"),
@@ -605,6 +727,20 @@ fn main() -> Result<()> {
         let get = |k: usize| args.get(i + k).map(String::as_str).context("uso: --snapshot editor|overlay|pin <entrada.png> <salida.png>");
         return snapshot::run(get(1)?, get(2)?, get(3)?);
     }
+    // Diagnóstico: busca e instala una actualización sin pasar por el menú.
+    if std::env::args().any(|a| a == "--test-update") {
+        println!("versión actual: v{}", updater::current_version());
+        match updater::check()? {
+            None => println!("al día"),
+            Some(m) => {
+                println!("disponible: v{} (firma verificada)", m.version);
+                let script = updater::prepare_install(&m)?;
+                println!("preparada; instalador: {}", script.display());
+                updater::launch_installer(&script)?;
+            }
+        }
+        return Ok(());
+    }
     // Diagnóstico: lista las ventanas visibles (de adelante hacia atrás).
     if std::env::args().any(|a| a == "--test-windows") {
         for w in capture::list_windows() {
@@ -645,6 +781,7 @@ fn main() -> Result<()> {
         area: HotKey::new(Some(cmd_shift), Code::Digit2),
         full: HotKey::new(Some(cmd_shift), Code::Digit1),
         text: HotKey::new(Some(cmd_shift | Modifiers::ALT), Code::Digit2),
+        escape: HotKey::new(None, Code::Escape),
     };
     for (hk, name) in [(hotkeys.area, "⌘⇧2"), (hotkeys.full, "⌘⇧1"), (hotkeys.text, "⌥⌘⇧2")] {
         if let Err(err) = manager.register(hk) {
@@ -655,13 +792,16 @@ fn main() -> Result<()> {
     let mut app = App {
         proxy,
         hotkeys,
-        _hotkey_manager: manager,
+        hotkey_manager: manager,
+        escape_grabbed: false,
         tray: None,
         gpu: None,
         windows: HashMap::new(),
         overlay_mode: Mode::Area,
         capturing: false,
         open_on_start: demo_image.map(PathBuf::from),
+        pending_update: None,
+        installing_update: false,
     };
     log::info!("ScreenScope listo. ⌘⇧2 área · ⌘⇧1 pantalla completa · ⌥⌘⇧2 texto (OCR)");
     event_loop.run_app(&mut app)?;

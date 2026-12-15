@@ -5,8 +5,9 @@
 # - Manualmente (pestaña Actions → Release → Run workflow): solo compila y deja
 #   el .dmg como artefacto descargable, sin publicar nada.
 #
-# Requiere el secreto CORE_DEPLOY_KEY: llave SSH de solo lectura para el repo
-# privado screenscope-core (ver README → "Releases automáticas").
+# Secretos necesarios (ver README → "Releases automáticas"):
+# - CORE_DEPLOY_KEY: llave SSH de solo lectura para el repo privado screenscope-core.
+# - UPDATE_SIGNING_KEY: llave privada que firma latest.json (scripts/setup-update-key.sh).
 
 name: Release
 
@@ -79,13 +80,25 @@ jobs:
           path: ScreenScope-mac/target/*.dmg
           retention-days: 14
 
+      # latest.json firmado: es lo que consulta el actualizador de la app.
+      - name: Firmar la actualización (latest.json)
+        if: startsWith(github.ref, 'refs/tags/')
+        working-directory: ScreenScope-mac
+        env:
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
+        run: |
+          dmg="$(ls target/*.dmg)"
+          version="${GITHUB_REF_NAME#v}"
+          url="https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/$(basename "${dmg}")"
+          cargo run --release --example sign_update -- "${dmg}" "${version}" "${url}" target/latest.json
+
       - name: Publicar release
         if: startsWith(github.ref, 'refs/tags/')
         working-directory: ScreenScope-mac
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" target/*.dmg \
+          gh release create "${GITHUB_REF_NAME}" target/*.dmg target/latest.json \
             --repo "${GITHUB_REPOSITORY}" \
             --title "ScreenScope ${GITHUB_REF_NAME}" \
             --generate-notes

@@ -54,9 +54,23 @@ pub fn make_pin(window: &Window) {
 }
 
 /// Trae la app al frente (necesario para recibir teclado siendo app de barra de menú).
+///
+/// `activate()` (macOS 14+) es "cooperativo" y macOS puede ignorarlo si otra app
+/// está activa; por eso también se usa `activateIgnoringOtherApps`, que sí fuerza
+/// el cambio (está obsoleto, pero sigue funcionando).
 pub fn activate_app() {
     if let Some(mtm) = MainThreadMarker::new() {
-        NSApplication::sharedApplication(mtm).activate();
+        let app = NSApplication::sharedApplication(mtm);
+        #[allow(deprecated)]
+        app.activateIgnoringOtherApps(true);
+        app.activate();
+    }
+}
+
+/// Convierte la ventana en la ventana "key" (la que recibe el teclado).
+pub fn make_key(window: &Window) {
+    if let Some(ns) = ns_window(window) {
+        ns.makeKeyAndOrderFront(None);
     }
 }
 

@@ -16,6 +16,35 @@ pub struct MenuIds {
     pub open_folder: MenuId,
     pub launch_at_login: CheckMenuItem,
     pub quit: MenuId,
+    /// "Buscar actualizaciones…": su texto muestra el resultado de la búsqueda.
+    pub check_updates: MenuItem,
+    /// "Actualizar a vX.Y.Z": solo está en el menú cuando hay una versión nueva.
+    pub install_update: MenuItem,
+    install_separator: PredefinedMenuItem,
+    install_shown: bool,
+    menu: Menu,
+}
+
+impl MenuIds {
+    /// Muestra (u oculta) "Actualizar a vX.Y.Z" al principio del menú.
+    pub fn show_update(&mut self, version: Option<&str>) {
+        match version {
+            Some(v) => {
+                self.install_update.set_text(format!("Actualizar a v{v}…"));
+                self.install_update.set_enabled(true);
+                if !self.install_shown {
+                    let _ = self.menu.insert_items(&[&self.install_update, &self.install_separator], 0);
+                    self.install_shown = true;
+                }
+            }
+            None if self.install_shown => {
+                let _ = self.menu.remove(&self.install_update);
+                let _ = self.menu.remove(&self.install_separator);
+                self.install_shown = false;
+            }
+            None => {}
+        }
+    }
 }
 
 pub fn build() -> Result<(TrayIcon, MenuIds)> {
@@ -32,8 +61,11 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
     );
     let quit = MenuItem::new("Salir de ScreenScope", true, None);
     let about = MenuItem::new("Acerca de ScreenScope", true, None);
+    let check_updates = MenuItem::new("Buscar actualizaciones…", crate::updater::enabled(), None);
+    let install_update = MenuItem::new("Actualizar", true, None);
     let menu = Menu::with_items(&[
         &about,
+        &check_updates,
         &PredefinedMenuItem::separator(),
         &area,
         &window,
@@ -50,7 +82,7 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
         // "Template": macOS lo pinta en blanco/negro según el tema.
         .with_icon_templated(viewfinder_icon()?)
         .with_tooltip("ScreenScope · Full Metal Labs")
-        .with_menu(Box::new(menu))
+        .with_menu(Box::new(menu.clone()))
         .build()?;
 
     let ids = MenuIds {
@@ -62,6 +94,11 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
         open_folder: folder.id().clone(),
         launch_at_login: login,
         quit: quit.id().clone(),
+        check_updates,
+        install_update,
+        install_separator: PredefinedMenuItem::separator(),
+        install_shown: false,
+        menu,
     };
     Ok((tray, ids))
 }

@@ -30,6 +30,8 @@ Desarrollado por **Full Metal Labs** · Software Engineering.
 - **Texto (OCR)**: copia el texto de la imagen (Vision de Apple, sin conexión)
 - **Fijar**: deja la imagen flotando sobre todas las ventanas. Se arrastra para moverla; doble clic o Esc la cierra; clic derecho abre el menú.
 
+**Actualizaciones automáticas**: ScreenScope busca versiones nuevas al abrirse y cada 6 horas. Si hay una, aparece **"Actualizar a vX.Y.Z…"** al principio del menú; al pulsarlo se descarga, se verifica la firma, se reemplaza la app y se vuelve a abrir sola. También puedes buscar a mano con **"Buscar actualizaciones…"**. Nunca se instala nada sin que lo pidas.
+
 **Menú de la barra**: "Acerca de ScreenScope", las cuatro capturas (área, ventana, pantalla, texto), "Abrir carpeta de capturas" (`~/Pictures/ScreenScope`), "Abrir al iniciar sesión" y "Salir".
 
 ## Requisitos
@@ -84,6 +86,14 @@ gh secret set CORE_DEPLOY_KEY --repo oswmoena/ScreenScope-mac < /tmp/core_key
 rm /tmp/core_key /tmp/core_key.pub
 ```
 
+Además, cada release publica un `latest.json` **firmado** (ed25519) que usa el actualizador de la app. La llave se configura una sola vez:
+
+```sh
+scripts/setup-update-key.sh
+```
+
+Ese script genera la llave, la guarda en `~/.screenscope/update-signing-key` (**respáldala**: si se pierde, las apps instaladas no aceptarán actualizaciones firmadas con otra), la sube como secreto `UPDATE_SIGNING_KEY` y escribe la llave pública en `update-public-key.txt`, que va incluida en la app. Sin esa llave, el workflow no publica la release.
+
 **Costo:** en repos privados, los minutos de macOS cuentan ×10 sobre la cuota gratuita (2000 min/mes en el plan Free). La primera compilación tardó 13,5 min (~135 min de cuota); las siguientes son más rápidas gracias a la caché. Alcanza para unas 15-20 compilaciones al mes. En repos públicos es gratis.
 
 ## Distribución
@@ -113,6 +123,8 @@ Las vistas (overlay, editor, pin) y el renderizado de anotaciones están en `scr
 ```sh
 cargo run -- --test-capture <carpeta>          # captura todas las pantallas a PNG
 cargo run -- --test-windows                     # lista las ventanas visibles (adelante → atrás)
+SCREENSCOPE_UPDATE_URL=http://127.0.0.1:8765/latest.json SCREENSCOPE_UPDATE_NO_REOPEN=1 \
+  target/ScreenScope.app/Contents/MacOS/ScreenScope --test-update   # prueba el actualizador con un servidor local
 cargo run -- --test-ocr <imagen.png>           # OCR de una imagen
 cargo run -- --open <imagen.png>               # abre el editor con una imagen
 cargo run -- --snapshot editor|editor-help|overlay|overlay-window|pin <entrada.png> <salida.png>   # dibuja la vista a PNG
