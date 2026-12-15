@@ -1,6 +1,12 @@
+<p align="center">
+  <img src="docs/fullmetallabs.png" alt="Full Metal Labs" width="420">
+</p>
+
 # ScreenScope para macOS
 
 Capturas de pantalla rápidas desde la barra de menú, escritas en Rust. Sin nube: todo queda en tu Mac.
+
+Desarrollado por **Full Metal Labs** · Software Engineering.
 
 ## Funciones
 
@@ -24,7 +30,7 @@ Capturas de pantalla rápidas desde la barra de menú, escritas en Rust. Sin nub
 - **Texto (OCR)**: copia el texto de la imagen (Vision de Apple, sin conexión)
 - **Fijar**: deja la imagen flotando sobre todas las ventanas. Se arrastra para moverla; doble clic o Esc la cierra; clic derecho abre el menú.
 
-**Menú de la barra**: las cuatro capturas (área, ventana, pantalla, texto), "Abrir carpeta de capturas" (`~/Pictures/ScreenScope`), "Abrir al iniciar sesión" y "Salir".
+**Menú de la barra**: "Acerca de ScreenScope", las cuatro capturas (área, ventana, pantalla, texto), "Abrir carpeta de capturas" (`~/Pictures/ScreenScope`), "Abrir al iniciar sesión" y "Salir".
 
 ## Requisitos
 
@@ -113,3 +119,7 @@ cargo run -- --snapshot editor|editor-help|overlay|overlay-window|pin <entrada.p
 SNAPSHOT_TEXT="Hola" cargo run -- --snapshot editor <entrada.png> <salida.png>   # editor con un texto anotado
 RUST_LOG=debug cargo run                       # registros detallados
 ```
+
+## Licencia
+
+MIT © 2026 Full Metal Labs. Ver [LICENSE](LICENSE).

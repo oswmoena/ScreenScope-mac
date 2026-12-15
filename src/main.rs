@@ -26,6 +26,7 @@ use global_hotkey::{
     hotkey::{Code, HotKey, Modifiers},
 };
 use image::RgbaImage;
+use screenscope_core::ui::about::{AboutOutput, AboutView};
 use screenscope_core::ui::editor::{Editor, EditorOutput};
 use screenscope_core::ui::overlay::{OverlayOutput, SelectionOverlay, WindowHint};
 use screenscope_core::ui::pin::{PinOutput, PinView};
@@ -68,6 +69,7 @@ enum AppEvent {
 }
 
 enum Content {
+    About(AboutView),
     Overlay(SelectionOverlay),
     Editor(Editor),
     Pin(PinView),
@@ -100,6 +102,7 @@ struct App {
 
 /// Lo que pidió la interfaz de una ventana en este cuadro.
 enum Action {
+    About(AboutOutput),
     Overlay(OverlayOutput),
     Editor(EditorOutput),
     Pin(PinOutput),
@@ -220,6 +223,25 @@ impl App {
         }
     }
 
+    /// Ventana "Acerca de" (si ya está abierta, la trae al frente).
+    fn open_about(&mut self, el: &ActiveEventLoop) {
+        macos::activate_app();
+        if let Some(slot) = self.windows.values().find(|s| matches!(s.content, Content::About(_))) {
+            slot.gui.window.focus_window();
+            return;
+        }
+        let size = AboutView::preferred_size();
+        let attrs = Window::default_attributes()
+            .with_title("Acerca de ScreenScope")
+            .with_visible(false)
+            .with_resizable(false)
+            .with_inner_size(LogicalSize::new(size.x, size.y));
+        let about = AboutView::new("ScreenScope", env!("CARGO_PKG_VERSION"));
+        if let Some(id) = self.open_window(el, attrs, Content::About(about)) {
+            self.windows[&id].gui.window.focus_window();
+        }
+    }
+
     fn open_pin(&mut self, el: &ActiveEventLoop, image: RgbaImage, scale: f64, near: Option<LogicalPosition<f64>>) {
         let mut size = LogicalSize::new(image.width() as f64 / scale, image.height() as f64 / scale);
         let max = 600.0;
@@ -296,6 +318,7 @@ impl App {
         let mut action = None;
         gui.redraw(gpu, |ui| {
             action = Some(match content {
+                Content::About(a) => Action::About(a.ui(ui)),
                 Content::Overlay(o) => Action::Overlay(o.ui(ui)),
                 Content::Editor(e) => Action::Editor(e.ui(ui)),
                 Content::Pin(p) => Action::Pin(p.ui(ui)),
@@ -304,9 +327,11 @@ impl App {
 
         match action {
             None
+            | Some(Action::About(AboutOutput::None))
             | Some(Action::Overlay(OverlayOutput::None))
             | Some(Action::Editor(EditorOutput::None))
             | Some(Action::Pin(PinOutput::None)) => {}
+            Some(Action::About(AboutOutput::Close)) => self.close_window(id),
             Some(Action::Overlay(OverlayOutput::Cancel)) => self.close_overlays(),
             Some(Action::Overlay(OverlayOutput::SetWindowMode(on))) => {
                 // Todas las pantallas cambian de modo a la vez.
@@ -454,7 +479,9 @@ impl ApplicationHandler<AppEvent> for App {
             AppEvent::HotKey(_) => {}
             AppEvent::Menu(ev) => {
                 let Some((_, ids)) = &self.tray else { return };
-                if ev.id == ids.capture_area {
+                if ev.id == ids.about {
+                    self.open_about(el);
+                } else if ev.id == ids.capture_area {
                     self.start_capture(Mode::Area);
                 } else if ev.id == ids.capture_full {
                     self.start_capture(Mode::FullScreen);

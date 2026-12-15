@@ -8,6 +8,7 @@ use tray_icon::{
 
 /// Ids de los elementos del menú, para saber cuál se pulsó.
 pub struct MenuIds {
+    pub about: MenuId,
     pub capture_area: MenuId,
     pub capture_full: MenuId,
     pub capture_text: MenuId,
@@ -30,7 +31,10 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
         None,
     );
     let quit = MenuItem::new("Salir de ScreenScope", true, None);
+    let about = MenuItem::new("Acerca de ScreenScope", true, None);
     let menu = Menu::with_items(&[
+        &about,
+        &PredefinedMenuItem::separator(),
         &area,
         &window,
         &full,
@@ -45,11 +49,12 @@ pub fn build() -> Result<(TrayIcon, MenuIds)> {
     let tray = TrayIconBuilder::new()
         // "Template": macOS lo pinta en blanco/negro según el tema.
         .with_icon_templated(viewfinder_icon()?)
-        .with_tooltip("ScreenScope")
+        .with_tooltip("ScreenScope · Full Metal Labs")
         .with_menu(Box::new(menu))
         .build()?;
 
     let ids = MenuIds {
+        about: about.id().clone(),
         capture_area: area.id().clone(),
         capture_full: full.id().clone(),
         capture_text: text.id().clone(),

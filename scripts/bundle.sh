@@ -13,7 +13,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 APP_NAME="ScreenScope"
-BUNDLE_ID="dev.screenscope.mac"
+BUNDLE_ID="com.fullmetallabs.screenscope"
 VERSION="$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)"
 APP="target/${APP_NAME}.app"
 IDENTITY="${SIGN_IDENTITY:--}"
@@ -68,6 +68,7 @@ cat > "${APP}/Contents/Info.plist" <<PLIST
   <!-- App de barra de menú: sin ícono en el Dock -->
   <key>LSUIElement</key>                <true/>
   <key>NSHighResolutionCapable</key>    <true/>
+  <key>NSHumanReadableCopyright</key>   <string>© 2026 Full Metal Labs</string>
   <key>NSScreenCaptureUsageDescription</key>
   <string>ScreenScope necesita ver la pantalla para hacer capturas.</string>
 </dict>

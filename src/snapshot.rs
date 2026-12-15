@@ -55,6 +55,12 @@ pub fn run(kind: &str, input: &str, output: &str) -> Result<()> {
                 let _ = overlay.ui(ui);
             }))
         }
+        "about" => {
+            let mut about = screenscope_core::ui::about::AboutView::new("ScreenScope", env!("CARGO_PKG_VERSION"));
+            (screenscope_core::ui::about::AboutView::preferred_size(), Box::new(move |ui| {
+                let _ = about.ui(ui);
+            }))
+        }
         "pin" => {
             let mut pin = PinView::new(capture.image.clone());
             let size = screenscope_core::ui::natural_size(&capture);
@@ -62,7 +68,7 @@ pub fn run(kind: &str, input: &str, output: &str) -> Result<()> {
                 let _ = pin.ui(ui);
             }))
         }
-        other => bail!("vista desconocida: {other} (usa editor, editor-help, overlay, overlay-window o pin)"),
+        other => bail!("vista desconocida: {other} (usa editor, editor-help, overlay, overlay-window, pin o about)"),
     };
 
     let (w, h) = ((size.x * PPP).round() as u32, (size.y * PPP).round() as u32);
