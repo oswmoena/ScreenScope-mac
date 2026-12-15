@@ -429,6 +429,13 @@ impl ApplicationHandler<AppEvent> for App {
                 Ok(tray) => self.tray = Some(tray),
                 Err(err) => log::error!("no se pudo crear el ícono de la barra de menú: {err:#}"),
             }
+            // Pedir el permiso de Grabación de pantalla al abrir, no en la primera captura:
+            // así ScreenScope aparece de inmediato en Ajustes y macOS muestra su aviso.
+            // (macOS solo muestra el aviso una vez; después esta llamada no hace nada visible.)
+            if !capture::has_permission() {
+                log::info!("sin permiso de Grabación de pantalla: pidiéndolo");
+                capture::request_permission();
+            }
             if let Some(path) = self.open_on_start.take() {
                 match image::open(&path) {
                     Ok(img) => {
