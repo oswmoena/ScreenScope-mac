@@ -78,7 +78,7 @@ gh secret set CORE_DEPLOY_KEY --repo oswmoena/ScreenScope-mac < /tmp/core_key
 rm /tmp/core_key /tmp/core_key.pub
 ```
 
-**Costo:** en repos privados, los minutos de macOS cuentan ×10 sobre la cuota gratuita (2000 min/mes en el plan Free). Cada compilación tarda unos 10 minutos, unos 100 minutos de cuota, así que alcanza para unas 15-20 compilaciones al mes. En repos públicos es gratis.
+**Costo:** en repos privados, los minutos de macOS cuentan ×10 sobre la cuota gratuita (2000 min/mes en el plan Free). La primera compilación tardó 13,5 min (~135 min de cuota); las siguientes son más rápidas gracias a la caché. Alcanza para unas 15-20 compilaciones al mes. En repos públicos es gratis.
 
 ## Distribución
 
